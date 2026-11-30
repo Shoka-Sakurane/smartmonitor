@@ -1,4 +1,4 @@
-// Lecturas simuladas (caminata aleatoria) y registro automático de eventos (HU-03, HU-08).
+// Lecturas simuladas (caminata aleatoria), eventos automáticos (HU-03, HU-08) y retención de datos.
 const BASE = {
   temperatura: { center: 22, step: 4 },
   humedad: { center: 55, step: 8 },
@@ -13,7 +13,6 @@ function nextValue(type, prev) {
   return Math.round(v * 100) / 100;
 }
 
-// Devuelve ['máximo'|'mínimo', umbral] si el valor sale del rango, o null.
 const outOfRange = (s, v) => (v > s.max_value ? ['máximo', s.max_value] : v < s.min_value ? ['mínimo', s.min_value] : null);
 
 function tick(db) {
@@ -27,7 +26,6 @@ function tick(db) {
       const v = nextValue(s.type, prev);
       insR.run(s.id, v);
       const o = outOfRange(s, v);
-      // Un evento por salida de rango (no uno por cada lectura fuera de rango).
       if (o && !(prev != null && outOfRange(s, prev))) {
         const gap = Math.abs(v - o[1]) / (s.max_value - s.min_value);
         insE.run(s.id, v, o[0], o[1], gap > 0.2 ? 'crítica' : 'advertencia');
@@ -37,9 +35,18 @@ function tick(db) {
   return sensors.length;
 }
 
-function start(db, ms = 3000) {
-  const timer = setInterval(() => tick(db), ms);
-  return () => clearInterval(timer);
+// Retención: borra lecturas más antiguas que `days` para que la base no crezca sin límite.
+function purge(db, days = 7) {
+  const cut = new Date(Date.now() - days * 86400000).toISOString();
+  return db.prepare('DELETE FROM readings WHERE created_at < ?').run(cut).changes;
 }
 
-module.exports = { tick, start, nextValue };
+function start(db, ms = 3000) {
+  const days = Number(process.env.RETENTION_DAYS) || 7;
+  purge(db, days);
+  const timer = setInterval(() => tick(db), ms);
+  const cleaner = setInterval(() => purge(db, days), 3600000);
+  return () => { clearInterval(timer); clearInterval(cleaner); };
+}
+
+module.exports = { tick, start, nextValue, purge };

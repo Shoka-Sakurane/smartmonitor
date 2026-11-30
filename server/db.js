@@ -31,8 +31,8 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, '..', 'data',
 function seed(db) {
   if (!db.prepare('SELECT COUNT(*) c FROM users').get().c) {
     const ins = db.prepare('INSERT INTO users (username, password_hash, role) VALUES (?,?,?)');
-    ins.run('admin', bcrypt.hashSync('admin123', 10), 'admin');
-    ins.run('operador', bcrypt.hashSync('operador123', 10), 'operador');
+    ins.run('admin', bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'admin123', 10), 'admin');
+    ins.run('operador', bcrypt.hashSync(process.env.OPERADOR_PASSWORD || 'operador123', 10), 'operador');
   }
   if (!db.prepare('SELECT COUNT(*) c FROM sensors').get().c) {
     const ins = db.prepare('INSERT INTO sensors (name, type, unit, min_value, max_value) VALUES (?,?,?,?,?)');

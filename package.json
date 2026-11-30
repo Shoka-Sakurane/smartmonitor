@@ -1,6 +1,6 @@
 {
   "name": "smartmonitor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Dashboard de monitoreo IoT simulado",
   "main": "server/index.js",
   "scripts": { "start": "node server/index.js", "dev": "node --watch server/index.js", "test": "jest" },

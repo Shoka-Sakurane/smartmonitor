@@ -1,7 +1,7 @@
 const request = require('supertest');
 const { openDb } = require('../server/db');
 const { createApp } = require('../server/app');
-const { tick } = require('../server/simulator');
+const { tick, purge } = require('../server/simulator');
 
 let db, app;
 beforeEach(() => { db = openDb(':memory:'); app = createApp(db); });
@@ -79,4 +79,36 @@ test('la exportación CSV incluye encabezados aunque no haya datos', async () =>
   const r = await a.get('/api/export/events.csv');
   expect(r.status).toBe(200);
   expect(r.text.startsWith('id,sensor_name,value')).toBe(true);
+});
+
+test('el operador no puede editar ni eliminar sensores', async () => {
+  const o = await login('operador', 'operador123');
+  expect((await o.put('/api/sensors/1').send(sensor)).status).toBe(403);
+  expect((await o.delete('/api/sensors/1')).status).toBe(403);
+});
+
+test('el CSV escapa comillas y neutraliza fórmulas', async () => {
+  const a = await login('admin', 'admin123');
+  await a.post('/api/sensors').send({ name: '=HYPERLINK("x")', type: 'temperatura', min_value: 0, max_value: 1 });
+  tick(db);
+  const r = await a.get('/api/export/events.csv');
+  expect(r.text).toContain('"\'=HYPERLINK(""x"")"');
+});
+
+test('bloquea el inicio de sesión tras 5 intentos fallidos', async () => {
+  for (let i = 0; i < 5; i++) await request(app).post('/api/login').send({ username: 'admin', password: 'mal' });
+  const r = await request(app).post('/api/login').send({ username: 'admin', password: 'admin123' });
+  expect(r.status).toBe(429);
+});
+
+test('la purga elimina solo lecturas antiguas', () => {
+  tick(db);
+  db.prepare("INSERT INTO readings (sensor_id, value, created_at) VALUES (1, 1, '2000-01-01T00:00:00.000Z')").run();
+  expect(purge(db, 7)).toBe(1);
+  expect(db.prepare('SELECT COUNT(*) c FROM readings').get().c).toBe(3);
+});
+
+test('no revela la tecnología del servidor en las cabeceras', async () => {
+  const r = await request(app).get('/');
+  expect(r.headers['x-powered-by']).toBeUndefined();
 });

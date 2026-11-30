@@ -17,14 +17,25 @@ function parseSensor(b = {}) {
 }
 
 const since = (minutes) => (minutes > 0 ? new Date(Date.now() - minutes * 60000).toISOString() : null);
+
+// CSV correcto: comillas dobles escapadas como "" y protección contra fórmulas (=, +, -, @) en textos.
+const cell = (v) => {
+  let s = String(v ?? '');
+  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
 const csv = (cols, rows) =>
-  [cols.join(','), ...rows.map((r) => cols.map((c) => JSON.stringify(r[c] ?? '')).join(','))].join('\n');
+  [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\n');
 
 function createApp(db) {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret && process.env.NODE_ENV === 'production')
+    throw new Error('Define SESSION_SECRET antes de iniciar en producción');
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json());
   app.use(session({
-    secret: process.env.SESSION_SECRET || 'cambia-esto-en-produccion',
+    secret: secret || 'solo-para-desarrollo',
     resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax' },
   }));
   app.use(express.static(path.join(__dirname, '..', 'client')));
@@ -35,12 +46,28 @@ function createApp(db) {
   const admin = (req, res, next) =>
     req.session.user?.role === 'admin' ? next() : res.status(403).json({ error: 'Solo el administrador puede hacer esto' });
 
-  // --- Autenticación (HU-01)
+  // --- Autenticación (HU-01) con límite de intentos fallidos por IP
+  const attempts = new Map();
+  const MAX_ATTEMPTS = 5, LOCK_MS = 15 * 60 * 1000;
+  const isLocked = (ip) => {
+    const a = attempts.get(ip);
+    if (!a) return false;
+    if (Date.now() > a.until) { attempts.delete(ip); return false; }
+    return a.n >= MAX_ATTEMPTS;
+  };
+  const registerFail = (ip) => {
+    const a = attempts.get(ip) || { n: 0 };
+    attempts.set(ip, { n: a.n + 1, until: Date.now() + LOCK_MS });
+  };
   app.post('/api/login', (req, res) => {
+    if (isLocked(req.ip)) return res.status(429).json({ error: 'Demasiados intentos fallidos. Espera unos minutos.' });
     const { username, password } = req.body || {};
     const u = db.prepare('SELECT * FROM users WHERE username = ?').get(String(username || ''));
-    if (!u || !bcrypt.compareSync(String(password || ''), u.password_hash))
+    if (!u || !bcrypt.compareSync(String(password || ''), u.password_hash)) {
+      registerFail(req.ip);
       return res.status(401).json({ error: 'Usuario o contraseña incorrectos' });
+    }
+    attempts.delete(req.ip);
     req.session.user = { id: u.id, username: u.username, role: u.role };
     res.json(req.session.user);
   });
