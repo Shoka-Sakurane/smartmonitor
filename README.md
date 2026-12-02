@@ -32,3 +32,11 @@ Usuarios de prueba: `admin` / `admin123` y `operador` / `operador123` (cámbialo
 - **Restauración:** detén el servidor, copia el respaldo elegido sobre `data/smartmonitor.db` y vuelve a ejecutar `npm start`.
 - **Apagado ordenado:** al recibir Ctrl+C o una señal de apagado, el servidor termina las solicitudes y cierra la base.
 - **Prueba de carga:** `npm run bench` mide latencia y rendimiento de la API en tu equipo.
+
+## Modo Edge (tecnología emergente, simulada)
+Una pasarela de borde simulada mide cada 500 ms, evalúa alertas localmente, resume los datos cada 5 s y los envía a la nube
+(`POST /api/edge/ingest`). Si se pierde el enlace, guarda los mensajes y los reenvía al volver.
+- Activar: `EDGE_MODE=1 npm start` (el simulador directo se desactiva).
+- Estado: `GET /api/edge/status`. Cortar o restablecer el enlace: `POST /api/edge/link` con `{"up": false}` (administrador).
+- Clave de la pasarela: variable `EDGE_API_KEY` (obligatoria en producción).
+- Demostración con métricas: `npm run edge-demo`.

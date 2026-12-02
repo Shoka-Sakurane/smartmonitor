@@ -2,6 +2,7 @@ const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
 const path = require('path');
+const crypto = require('crypto');
 
 const UNITS = { temperatura: '°C', humedad: '%', consumo: 'W', presion: 'hPa' };
 
@@ -27,7 +28,7 @@ const cell = (v) => {
 const csv = (cols, rows) =>
   [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\n');
 
-function createApp(db) {
+function createApp(db, opts = {}) {
   const secret = process.env.SESSION_SECRET;
   if (!secret && process.env.NODE_ENV === 'production')
     throw new Error('Define SESSION_SECRET antes de iniciar en producción');
@@ -159,6 +160,43 @@ function createApp(db) {
         db.prepare('SELECT * FROM readings ORDER BY id DESC LIMIT 10000').all());
     else return res.status(404).json({ error: 'Exportación no disponible' });
     res.type('text/csv').attachment(`${kind}.csv`).send(body);
+  });
+
+  // --- Tecnología emergente: Edge (simulada). La pasarela de borde envía lotes a esta ruta.
+  const edgeKey = process.env.EDGE_API_KEY || (process.env.NODE_ENV === 'production' ? null : 'edge-dev-key');
+  const sameKey = (a) => {
+    if (!edgeKey || typeof a !== 'string') return false;
+    const x = Buffer.from(a), y = Buffer.from(edgeKey);
+    return x.length === y.length && crypto.timingSafeEqual(x, y);
+  };
+  app.post('/api/edge/ingest', (req, res) => {
+    if (!edgeKey) return res.status(503).json({ error: 'Ingesta de borde desactivada: define EDGE_API_KEY' });
+    if (!sameKey(req.get('x-edge-key'))) return res.status(401).json({ error: 'Clave de borde inválida' });
+    const msgs = req.body;
+    if (!Array.isArray(msgs) || msgs.length > 1000) return res.status(400).json({ error: 'Se espera un arreglo de hasta 1000 mensajes' });
+    const ids = new Set(db.prepare('SELECT id FROM sensors').all().map((s) => s.id));
+    const insR = db.prepare('INSERT INTO readings (sensor_id, value, created_at) VALUES (?,?,?)');
+    const insE = db.prepare('INSERT INTO events (sensor_id, value, limit_type, threshold, severity, created_at) VALUES (?,?,?,?,?,?)');
+    let accepted = 0, rejected = 0;
+    db.transaction(() => {
+      for (const m of msgs) {
+        const ts = new Date(m?.ts);
+        if (!ids.has(m?.sensor_id) || !Number.isFinite(m?.value) || Number.isNaN(ts.getTime())) { rejected++; continue; }
+        if (m.type === 'reading') insR.run(m.sensor_id, m.value, ts.toISOString());
+        else if (m.type === 'event' && ['advertencia', 'crítica'].includes(m.severity)
+          && ['máximo', 'mínimo'].includes(m.limit_type) && Number.isFinite(m.threshold))
+          insE.run(m.sensor_id, m.value, m.limit_type, m.threshold, m.severity, ts.toISOString());
+        else { rejected++; continue; }
+        accepted++;
+      }
+    })();
+    res.json({ accepted, rejected });
+  });
+  app.get('/api/edge/status', auth, (req, res) => res.json(opts.edge ? opts.edge.status() : { enabled: false }));
+  app.post('/api/edge/link', auth, admin, (req, res) => {
+    if (!opts.edge) return res.status(404).json({ error: 'El modo Edge no está activo' });
+    opts.edge.setLink(req.body?.up !== false);
+    res.json(opts.edge.status());
   });
 
   // Manejo central de errores: nunca se muestran detalles internos al usuario.
