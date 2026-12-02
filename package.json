@@ -1,9 +1,9 @@
 {
   "name": "smartmonitor",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Dashboard de monitoreo IoT simulado",
   "main": "server/index.js",
-  "scripts": { "start": "node server/index.js", "dev": "node --watch server/index.js", "test": "jest" },
+  "scripts": { "start": "node server/index.js", "dev": "node --watch server/index.js", "test": "jest", "backup": "node scripts/backup.js", "bench": "node scripts/bench.js" },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^12.2.0",

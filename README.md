@@ -25,3 +25,10 @@ Usuarios de prueba: `admin` / `admin123` y `operador` / `operador123` (cámbialo
 - `server/` API Express, SQLite, simulador y eventos
 - `client/` interfaz web (panel, gráficas, eventos)
 - `tests/` pruebas con Jest y Supertest
+
+## Resiliencia y recuperación
+- **Salud:** `GET /api/health` devuelve 200 si la base responde y 503 si falla (para el hosting o un monitor).
+- **Respaldo:** `npm run backup` crea una copia en `backups/` y conserva las 7 más recientes.
+- **Restauración:** detén el servidor, copia el respaldo elegido sobre `data/smartmonitor.db` y vuelve a ejecutar `npm start`.
+- **Apagado ordenado:** al recibir Ctrl+C o una señal de apagado, el servidor termina las solicitudes y cierra la base.
+- **Prueba de carga:** `npm run bench` mide latencia y rendimiento de la API en tu equipo.

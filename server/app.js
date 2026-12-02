@@ -74,6 +74,16 @@ function createApp(db) {
   app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
   app.get('/api/me', auth, (req, res) => res.json(req.session.user));
 
+  // Salud del servicio: lo usa el hosting para saber si debe reiniciar o dejar de enviar tráfico.
+  app.get('/api/health', (req, res) => {
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ status: 'ok', db: 'ok', uptime_s: Math.round(process.uptime()) });
+    } catch {
+      res.status(503).json({ status: 'degraded', db: 'error' });
+    }
+  });
+
   // --- Sensores y umbrales (HU-02, HU-07)
   app.get('/api/sensors', auth, (req, res) => res.json(db.prepare('SELECT * FROM sensors ORDER BY id').all()));
 
@@ -149,6 +159,15 @@ function createApp(db) {
         db.prepare('SELECT * FROM readings ORDER BY id DESC LIMIT 10000').all());
     else return res.status(404).json({ error: 'Exportación no disponible' });
     res.type('text/csv').attachment(`${kind}.csv`).send(body);
+  });
+
+  // Manejo central de errores: nunca se muestran detalles internos al usuario.
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (err.type === 'entity.parse.failed')
+      return res.status(400).json({ error: 'El cuerpo de la solicitud no es un JSON válido' });
+    console.error('Error no controlado:', err.message);
+    res.status(500).json({ error: 'Error interno. Intenta de nuevo en unos minutos.' });
   });
 
   return app;

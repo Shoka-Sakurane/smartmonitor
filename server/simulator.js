@@ -41,12 +41,20 @@ function purge(db, days = 7) {
   return db.prepare('DELETE FROM readings WHERE created_at < ?').run(cut).changes;
 }
 
+// Versiones tolerantes a fallos: un error de la base no debe tumbar el proceso.
+function safeTick(db) {
+  try { tick(db); return true; } catch (e) { console.error('Fallo del simulador:', e.message); return false; }
+}
+function safePurge(db, days) {
+  try { return purge(db, days); } catch (e) { console.error('Fallo al purgar:', e.message); return 0; }
+}
+
 function start(db, ms = 3000) {
   const days = Number(process.env.RETENTION_DAYS) || 7;
-  purge(db, days);
-  const timer = setInterval(() => tick(db), ms);
-  const cleaner = setInterval(() => purge(db, days), 3600000);
+  safePurge(db, days);
+  const timer = setInterval(() => safeTick(db), ms);
+  const cleaner = setInterval(() => safePurge(db, days), 3600000);
   return () => { clearInterval(timer); clearInterval(cleaner); };
 }
 
-module.exports = { tick, start, nextValue, purge };
+module.exports = { tick, safeTick, start, nextValue, purge };
