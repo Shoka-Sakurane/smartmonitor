@@ -20,6 +20,13 @@ Usuarios de prueba: `admin` / `admin123` y `operador` / `operador123` (cámbialo
 | `RETENTION_DAYS` | Días que se conservan las lecturas | 7 |
 | `SIM_INTERVAL_MS` | Intervalo del simulador | 3000 |
 | `DB_PATH` | Ruta de la base SQLite | data/smartmonitor.db |
+| `JWT_SECRET` | Secreto para firmar los JWT (obligatorio en producción) | solo desarrollo |
+| `EDGE_API_KEY` | Clave de la pasarela Edge (obligatoria en producción) | solo desarrollo |
+| `BCRYPT_ROUNDS` | Costo del hash de contraseñas | 12 |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Activan HTTPS nativo | — |
+| `TRUST_PROXY` | `1` si un proxy/hosting termina el HTTPS | — |
+
+Las variables también pueden ir en un archivo `.env` (copia `.env.example`); las del sistema tienen prioridad.
 
 ## Estructura
 - `server/` API Express, SQLite, simulador y eventos
@@ -40,3 +47,12 @@ Una pasarela de borde simulada mide cada 500 ms, evalúa alertas localmente, res
 - Estado: `GET /api/edge/status`. Cortar o restablecer el enlace: `POST /api/edge/link` con `{"up": false}` (administrador).
 - Clave de la pasarela: variable `EDGE_API_KEY` (obligatoria en producción).
 - Demostración con métricas: `npm run edge-demo`.
+
+## Seguridad y criptografía (R2U4)
+Detalle completo, checklist OWASP y correcciones en [SECURITY.md](SECURITY.md).
+- **HTTPS:** `npm run gen-cert` crea un certificado de prueba; con `TLS_CERT_FILE` y `TLS_KEY_FILE` el servidor escucha en HTTPS. En producción se redirige a HTTPS y se envía HSTS (con hosting detrás de proxy, define `TRUST_PROXY=1`).
+- **Contraseñas:** hash bcrypt (costo 12, se actualiza solo al iniciar sesión), política de contraseñas y cambio desde la pestaña *Seguridad* (`POST /api/password`).
+- **JWT:** `POST /api/auth/token` con usuario y contraseña devuelve un token de 15 min; úsalo con `Authorization: Bearer <token>`. `POST /api/auth/revoke` lo invalida.
+- **Variables de entorno:** secretos fuera del código; en producción el servidor no arranca si faltan, son cortos o son de ejemplo.
+- **Auditoría:** bitácora de eventos de seguridad (`GET /api/audit`, solo administrador) visible en la pestaña *Seguridad*.
+- **Revisión de dependencias:** `npm run audit`.

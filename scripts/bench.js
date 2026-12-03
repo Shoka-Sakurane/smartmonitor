@@ -2,6 +2,7 @@
 const { openDb } = require('../server/db');
 const { createApp } = require('../server/app');
 const { tick } = require('../server/simulator');
+process.env.API_RATE_MAX = process.env.API_RATE_MAX || '10000000'; // R2U4: el benchmark mide la API sin el límite de solicitudes por IP
 
 (async () => {
   const db = openDb(':memory:');
