@@ -47,7 +47,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
     <header><h1>SmartMonitor</h1>
       <div><span class="mut" id="who"></span> <button class="ghost" id="logout">Cerrar sesión</button></div></header>
     <div id="banner" role="status" hidden></div>
-    <nav aria-label="Secciones"><button id="tabPanel" aria-current="page">Panel</button><button id="tabEvents">Eventos</button></nav>
+    <nav aria-label="Secciones"><button id="tabPanel" aria-current="page">Panel</button><button id="tabEvents">Eventos</button><button id="tabSecurity">Seguridad</button></nav>
 
     <section id="vPanel">
       <div class="grid" id="cards"></div>
@@ -81,6 +81,30 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
       <div class="card"><table><thead><tr><th>Fecha</th><th>Sensor</th><th>Valor</th><th>Límite superado</th><th>Severidad</th></tr></thead><tbody id="evBody"></tbody></table>
         <p class="mut" id="evEmpty" hidden>No hay eventos para ese filtro.</p></div>
     </section>
+
+    <section id="vSecurity" hidden>
+      <div class="card" style="margin-bottom:12px">
+        <h2>Cambiar contraseña</h2>
+        <form id="pwForm">
+          <input name="current_password" type="password" placeholder="Contraseña actual" aria-label="Contraseña actual" autocomplete="current-password" required>
+          <input name="new_password" type="password" placeholder="Nueva contraseña" aria-label="Nueva contraseña" autocomplete="new-password" required>
+          <input name="confirm" type="password" placeholder="Repite la nueva" aria-label="Repite la nueva contraseña" autocomplete="new-password" required>
+          <button class="pri">Cambiar</button><span class="err" id="pwMsg" role="alert"></span></form>
+        <p class="mut">Mínimo 10 caracteres, con mayúsculas, minúsculas y números.</p>
+      </div>
+      <div class="card" style="margin-bottom:12px">
+        <h2>Token de acceso a la API (JWT)</h2>
+        <p class="mut">Para usar la API desde otro programa con <code>Authorization: Bearer</code>. Vence en 15 minutos. Escribe tu contraseña para generarlo.</p>
+        <form id="tokForm">
+          <input name="password" type="password" placeholder="Tu contraseña" aria-label="Tu contraseña" autocomplete="current-password" required>
+          <button class="pri">Generar token</button><span class="err" id="tokMsg" role="alert"></span></form>
+        <textarea id="tokOut" readonly rows="3" aria-label="Token generado" style="width:100%;margin-top:8px;font:12px monospace" hidden></textarea>
+      </div>
+      <div class="card" id="auditBox" hidden>
+        <h2>Bitácora de auditoría</h2>
+        <table><thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th><th>IP</th></tr></thead><tbody id="auditBody"></tbody></table>
+      </div>
+    </section>
   </section>
 </main>
 <script src="/vendor/chart.umd.js"></script>
@@ -106,12 +130,13 @@ function resetSensorForm() {
 function view(logged) {
   $('#login').hidden = logged; $('#app').hidden = !logged; clearInterval(timer);
   if (logged) { $('#who').textContent = `${me.username} (${me.role})`; $('#adminBox').hidden = me.role !== 'admin'; refresh(); timer = setInterval(refresh, 3000); }
-  else { resetSensorForm(); sensors = []; sel = null; $('#detail').hidden = true; }
+  else { resetSensorForm(); sensors = []; sel = null; $('#detail').hidden = true; $('#tokOut').value = ''; $('#tokOut').hidden = true; tab('panel'); }
 }
 function tab(name) {
-  $('#vPanel').hidden = name !== 'panel'; $('#vEvents').hidden = name !== 'events';
+  $('#vPanel').hidden = name !== 'panel'; $('#vEvents').hidden = name !== 'events'; $('#vSecurity').hidden = name !== 'security';
+  $('#tabSecurity').toggleAttribute('aria-current', name === 'security'); if (name === 'security') { $('#tabSecurity').setAttribute('aria-current', 'page'); loadAudit(); }
   $('#tabPanel').toggleAttribute('aria-current', name === 'panel'); $('#tabEvents').toggleAttribute('aria-current', name === 'events');
-  if (name === 'panel') $('#tabPanel').setAttribute('aria-current', 'page'); else $('#tabEvents').setAttribute('aria-current', 'page');
+  if (name === 'panel') $('#tabPanel').setAttribute('aria-current', 'page'); else if (name === 'events') $('#tabEvents').setAttribute('aria-current', 'page');
   if (name === 'events') loadEvents();
 }
 async function refresh() {
@@ -164,6 +189,14 @@ async function loadEvents() {
     <td>${e.value} ${esc(e.unit)}</td><td>${esc(e.limit_type)} (${e.threshold})</td><td class="${e.severity}">${esc(e.severity)}</td></tr>`).join('');
   $('#evEmpty').hidden = rows.length > 0;
 }
+async function loadAudit() {
+  $('#auditBox').hidden = me.role !== 'admin';
+  if (me.role !== 'admin') return;
+  try {
+    const rows = await api('audit?limit=100');
+    $('#auditBody').innerHTML = rows.map(a => `<tr><td>${new Date(a.created_at).toLocaleString()}</td><td>${esc(a.username ?? '—')}</td><td>${esc(a.action)}</td><td>${esc(a.detail)}</td><td>${esc(a.ip ?? '')}</td></tr>`).join('');
+  } catch (err) { $('#auditBody').innerHTML = `<tr><td colspan="5">${esc(err.message)}</td></tr>`; }
+}
 function startEdit(id) {
   const s = sensors.find(x => x.id === id), f = $('#sensorForm');
   if (!s) return;
@@ -190,7 +223,19 @@ $('#loginForm').onsubmit = async e => {
   catch (err) { $('#loginErr').textContent = err.message; }
 };
 $('#logout').onclick = async () => { await api('logout', { method: 'POST' }); view(false); };
-$('#tabPanel').onclick = () => tab('panel'); $('#tabEvents').onclick = () => tab('events');
+$('#tabPanel').onclick = () => tab('panel'); $('#tabEvents').onclick = () => tab('events'); $('#tabSecurity').onclick = () => tab('security');
+$('#pwForm').onsubmit = async e => {
+  e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), m = $('#pwMsg');
+  if (f.new_password !== f.confirm) { m.textContent = 'Las contraseñas nuevas no coinciden'; return; }
+  try { await api('password', { method: 'POST', body: { current_password: f.current_password, new_password: f.new_password } });
+    e.target.reset(); m.textContent = 'Contraseña actualizada'; loadAudit(); } catch (err) { m.textContent = err.message; }
+};
+$('#tokForm').onsubmit = async e => {
+  e.preventDefault();
+  try { const t = await api('auth/token', { method: 'POST', body: { username: me.username, password: e.target.password.value } });
+    e.target.reset(); $('#tokOut').hidden = false; $('#tokOut').value = t.token; $('#tokMsg').textContent = `Vence en ${t.expires_in / 60} min`; loadAudit(); }
+  catch (err) { $('#tokMsg').textContent = err.message; }
+};
 $('#cards').onclick = e => {
   const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]'), pick = e.target.closest('[data-id]');
   if (ed) startEdit(Number(ed.dataset.edit));

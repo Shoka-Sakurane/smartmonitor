@@ -2,6 +2,7 @@ const Database = require('better-sqlite3');
 const bcrypt = require('bcryptjs');
 const fs = require('fs');
 const path = require('path');
+const { bcryptRounds } = require('./config');
 
 function openDb(file = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'smartmonitor.db')) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -23,7 +24,14 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, '..', 'data',
       value REAL NOT NULL, limit_type TEXT NOT NULL, threshold REAL NOT NULL, severity TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
     CREATE INDEX IF NOT EXISTS idx_events_sensor ON events(sensor_id, id);
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT, action TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '', ip TEXT, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
   `);
+  // R2U4: la bitácora de auditoría se conserva AUDIT_RETENTION_DAYS días (90 por defecto).
+  const days = Number(process.env.AUDIT_RETENTION_DAYS) || 90;
+  db.prepare('DELETE FROM audit_log WHERE created_at < ?').run(new Date(Date.now() - days * 86400000).toISOString());
   seed(db);
   return db;
 }
@@ -31,8 +39,8 @@ function openDb(file = process.env.DB_PATH || path.join(__dirname, '..', 'data',
 function seed(db) {
   if (!db.prepare('SELECT COUNT(*) c FROM users').get().c) {
     const ins = db.prepare('INSERT INTO users (username, password_hash, role) VALUES (?,?,?)');
-    ins.run('admin', bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'admin123', 10), 'admin');
-    ins.run('operador', bcrypt.hashSync(process.env.OPERADOR_PASSWORD || 'operador123', 10), 'operador');
+    ins.run('admin', bcrypt.hashSync(process.env.ADMIN_PASSWORD || 'admin123', bcryptRounds()), 'admin');
+    ins.run('operador', bcrypt.hashSync(process.env.OPERADOR_PASSWORD || 'operador123', bcryptRounds()), 'operador');
   }
   if (!db.prepare('SELECT COUNT(*) c FROM sensors').get().c) {
     const ins = db.prepare('INSERT INTO sensors (name, type, unit, min_value, max_value) VALUES (?,?,?,?,?)');
